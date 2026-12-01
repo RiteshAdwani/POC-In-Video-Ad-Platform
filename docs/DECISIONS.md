@@ -19,8 +19,9 @@ ends with what to point at if this exact thing gets probed in a walkthrough.
 10. [Video hosting integration](#video-hosting-integration)
 11. [Indexing for dashboard volume](#indexing-for-dashboard-volume)
 12. [Rate limiting](#rate-limiting)
-13. [Dependency override for `effect`](#dependency-override-for-effect)
-14. [Known gaps](#known-gaps)
+13. [Sessions: token storage, rotation and CSRF](#sessions-token-storage-rotation-and-csrf)
+14. [Dependency override for `effect`](#dependency-override-for-effect)
+15. [Known gaps](#known-gaps)
 
 ---
 
@@ -266,6 +267,52 @@ WAF).
 
 ---
 
+## Sessions: token storage, rotation and CSRF
+
+**The question:** where does the browser keep its credentials, how is a stolen one caught, and
+why is there no CSRF token?
+
+**Two tokens.** A 10-minute JWT access token goes on every API request; it's checked by signature
+alone, so it's fast but can't be revoked. A 14-day refresh token in an `HttpOnly` cookie is only
+ever sent to `/api/v1/auth`, and is backed by a database row, so it can be revoked.
+
+**Access token in `sessionStorage`.** The options, from RFC 10017 (OAuth 2.0 for Browser-Based
+Applications) §8:
+
+| Option                           | Trade-off                                                                                                 |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `localStorage`                   | Any injected script can read a long-lived credential and use it elsewhere                                 |
+| Memory only                      | Not readable from storage, but lost on every reload — each reload mints a new token                       |
+| **`sessionStorage` (chosen)**    | Survives a reload, gone when the tab closes; readable by an injected script, but worth at most 10 minutes |
+| Access token in a cookie too     | Nothing for scripts to read, but every API route becomes cookie-authenticated and needs CSRF protection   |
+| A BFF (backend holds all tokens) | Strongest (RFC 10017 §6.1), but a separate server to build and run                                        |
+
+`sessionStorage` keeps a reload from issuing a new token, and the extra exposure over memory is
+small: RFC 10017 §5.1.3 notes that a script running in the page can request fresh tokens through
+the app anyway, whatever the storage. The real defence against injected scripts is keeping them
+out — React's escaping, and a Content-Security-Policy.
+
+**Rotation and reuse detection** (RFC 9700 §4.14.2). Every refresh replaces the token with a new one
+in the same `familyId`. An already-replaced token presented again means two parties hold it; the
+server can't tell which is the thief, so it revokes the whole family. A 30-second grace window
+covers the user's own tabs refreshing at once with the same cookie — there, the old token gets an
+access token but no new cookie. A conditional update makes sure only one simultaneous rotation
+wins, so the chain never forks.
+
+**CSRF.** Every private route authenticates with a Bearer header, which the browser never adds by
+itself, so another site can't forge those requests — no CSRF token needed. The one cookie is
+limited three ways: `SameSite=Lax` (not sent on another site's background requests), a path of
+`/api/v1/auth`, and an `Origin` check on every `/auth` route.
+
+**Limits.** An access token outlives "log out everywhere" by up to its 10 minutes. Rotation
+detects a stolen refresh token only once both parties use it — an attacker who waits until the
+real tab is closed goes unnoticed until the family expires.
+
+**Point at:** `backend/src/modules/auth/`, `backend/src/middleware/requireAllowedOrigin.ts`,
+`frontend/src/api/axiosInstance.ts`, `frontend/src/lib/authToken.ts`.
+
+---
+
 ## Dependency override for `effect`
 
 **The question:** why does the root `package.json` force a version of a package we never install
@@ -294,6 +341,9 @@ anything breaking silently.
 
 Honest, not swept under the rug — things the original brief calls for that aren't done yet:
 
+- **Production cookie setup.** The refresh cookie needs the frontend and backend on the same site
+  (see Deployment shape in ARCHITECTURE.md). Two `*.onrender.com` services aren't, so there
+  sessions end when the access token expires, until a custom domain or an `/api` proxy is added.
 - **No frontend tests.** The automated suite covers the backend only; the player's ad scheduling
   and the admin UI were verified manually in the browser.
 - **The video poller's loop itself isn't under test** — `checkAndUpdateVideoStatus`, which every

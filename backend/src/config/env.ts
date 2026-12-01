@@ -31,6 +31,8 @@ const envSchema = z
     TRUST_PROXY: z.coerce.number().int().min(0).default(0),
     DATABASE_URL: z.string().min(1),
     JWT_SECRET: z.string().min(1),
+    // Short, because a stolen access token can't be revoked - the refresh cookie renews it.
+    ACCESS_TOKEN_TTL_MINUTES: z.coerce.number().int().positive().default(15),
     CLOUDINARY_CLOUD_NAME: z.string().min(1),
     CLOUDINARY_API_KEY: z.string().min(1),
     CLOUDINARY_API_SECRET: z.string().min(1),

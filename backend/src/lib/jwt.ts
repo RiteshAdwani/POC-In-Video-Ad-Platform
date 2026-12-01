@@ -2,14 +2,16 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 import { UnauthorizedError } from '../errors/AppError';
 import { ErrorMessages } from '../constants/errorMessages.constants';
-import { ACCESS_TOKEN_EXPIRY } from '../constants/auth.constants';
+import { SECONDS_PER_MINUTE } from '../constants/auth.constants';
 import type { AccessTokenPayload } from '../types/auth.types';
 
 /**
- * @description Signs a new access token for a user, valid for {@link ACCESS_TOKEN_EXPIRY}.
+ * @description Signs a new access token for a user, valid for ACCESS_TOKEN_TTL_MINUTES.
  */
 export const signAccessToken = (payload: AccessTokenPayload): string =>
-  jwt.sign(payload, env.JWT_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRY });
+  jwt.sign(payload, env.JWT_SECRET, {
+    expiresIn: env.ACCESS_TOKEN_TTL_MINUTES * SECONDS_PER_MINUTE,
+  });
 
 /**
  * @description Verifies an access token and returns its payload, or throws UnauthorizedError.
