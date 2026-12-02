@@ -1,9 +1,11 @@
+import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import pinoHttp from 'pino-http';
 import { StatusCodes } from 'http-status-codes';
 import { env } from './config/env';
+import { ApiRoutePrefixes } from './constants/apiRoutes.constants';
 import { logger } from './lib/logger';
 import { getRequestId } from './lib/requestContext';
 import { errorHandler } from './middleware/errorHandler';
@@ -27,11 +29,11 @@ app.set('trust proxy', env.TRUST_PROXY);
 app.use(requestContext);
 // Security headers next, before anything else touches the request/response.
 app.use(helmet());
-// credentials: the player records events with navigator.sendBeacon, which always sends in
-// credentials mode - without this header the browser drops every cross-origin beacon. Auth is a
-// Bearer token, not a cookie, so allowing credentials exposes no session to other sites.
+// credentials: the refresh cookie rides on /auth requests, and the player's sendBeacon always
+// sends in credentials mode. Only CORS_ORIGIN may read the responses.
 app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
 app.use(express.json());
+app.use(cookieParser());
 
 // Logs every request/response (method, path, status, duration) automatically - one line per
 // request, no manual logging calls needed in each route.
@@ -45,12 +47,12 @@ app.get('/health', (_req, res) => {
 // Every private route needs a logged-in user, and is rate limited per user rather than per IP.
 const authenticatedRouteMiddleware = [requireAuth, authenticatedApiRateLimiter];
 
-app.use('/api/v1/auth', authRouter);
-app.use('/api/v1/videos', authenticatedRouteMiddleware, videosRouter);
-app.use('/api/v1/advertisements', authenticatedRouteMiddleware, advertisementsRouter);
-app.use('/api/v1/dashboard', authenticatedRouteMiddleware, dashboardRouter);
-app.use('/api/v1/aggregation', authenticatedRouteMiddleware, aggregationRouter);
-app.use('/api/v1/public', publicRouter);
+app.use(ApiRoutePrefixes.AUTH, authRouter);
+app.use(ApiRoutePrefixes.VIDEOS, authenticatedRouteMiddleware, videosRouter);
+app.use(ApiRoutePrefixes.ADVERTISEMENTS, authenticatedRouteMiddleware, advertisementsRouter);
+app.use(ApiRoutePrefixes.DASHBOARD, authenticatedRouteMiddleware, dashboardRouter);
+app.use(ApiRoutePrefixes.AGGREGATION, authenticatedRouteMiddleware, aggregationRouter);
+app.use(ApiRoutePrefixes.PUBLIC, publicRouter);
 
 // Routes go above this line - anything thrown (or rejected) in them ends up here.
 app.use(errorHandler);

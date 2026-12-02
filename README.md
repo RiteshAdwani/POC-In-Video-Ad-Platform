@@ -20,10 +20,10 @@ against.
 
 ## What it actually does
 
-| Actor             | Auth                 | Can do                                                                                                                                                                                           |
-| ----------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Admin**         | JWT, issued at login | Upload videos; create/edit/delete reusable ad creatives; attach/edit/remove ad placements on their own videos; view an analytics dashboard — all scoped to their own inventory only              |
-| **Public player** | None, by design      | Fetch a video's playback config (URL + its ads) and submit playback events. Cannot create, edit, or delete anything — there is no write path from the public side into video or ad configuration |
+| Actor             | Auth                                                       | Can do                                                                                                                                                                                           |
+| ----------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Admin**         | Short-lived JWT + rotating refresh cookie, issued at login | Upload videos; create/edit/delete reusable ad creatives; attach/edit/remove ad placements on their own videos; view an analytics dashboard — all scoped to their own inventory only              |
+| **Public player** | None, by design                                            | Fetch a video's playback config (URL + its ads) and submit playback events. Cannot create, edit, or delete anything — there is no write path from the public side into video or ad configuration |
 
 ## Tech stack
 

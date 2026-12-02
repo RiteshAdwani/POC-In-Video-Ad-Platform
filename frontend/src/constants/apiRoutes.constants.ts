@@ -1,5 +1,8 @@
 export const ApiRoutes = {
   login: () => '/auth/login',
+  refresh: () => '/auth/refresh',
+  logout: () => '/auth/logout',
+  logoutAll: () => '/auth/logout-all',
   getVideos: () => '/videos',
   createVideo: () => '/videos',
   getVideoById: (id: string) => `/videos/${id}`,

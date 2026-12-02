@@ -1,40 +1,54 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { clearAuthToken, getAuthToken, setAuthToken } from '../../../lib/authToken';
+import { useQueryClient } from '@tanstack/react-query';
+import { refreshAccessToken } from '../../../api/axiosInstance';
+import { AuthStatus } from '../../../constants/auth.constants';
+import { getAccessToken, setAccessToken } from '../../../lib/authToken';
 import { setUnauthorizedListener } from '../../../lib/authEvents';
 import { AuthContext } from './authContext';
 
 /**
- * @description Tracks whether an admin is signed in, backed by the token in localStorage - the
- * one place login/logout update both the stored token and the app's own re-render trigger, since
- * writing to localStorage alone doesn't notify React (or the route guards watching this) of
- * anything.
+ * @description Tracks whether a user is signed in. A tab that already holds an access token starts
+ * signed in; a new tab restores the session by trading the refresh cookie for a token.
  */
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(getAuthToken()));
-
-  const login = useCallback((token: string) => {
-    setAuthToken(token);
-    setIsAuthenticated(true);
-  }, []);
-
-  const logout = useCallback(() => {
-    clearAuthToken();
-    setIsAuthenticated(false);
-  }, []);
-
-  const value = useMemo(
-    () => ({ isAuthenticated, login, logout }),
-    [isAuthenticated, login, logout],
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<AuthStatus>(() =>
+    getAccessToken() ? AuthStatus.AUTHENTICATED : AuthStatus.LOADING,
   );
 
+  const login = useCallback((token: string) => {
+    setAccessToken(token);
+    setStatus(AuthStatus.AUTHENTICATED);
+  }, []);
+
+  // Local only - the API call (if any) is the caller's job. Clears cached data so the next user
+  // never sees the last one's.
+  const logout = useCallback(() => {
+    setAccessToken(null);
+    setStatus(AuthStatus.UNAUTHENTICATED);
+    queryClient.clear();
+  }, [queryClient]);
+
+  // An expired stored token is fine - its first 401 refreshes it through the interceptor.
+  useEffect(() => {
+    if (getAccessToken()) {
+      return;
+    }
+    refreshAccessToken()
+      .then(() => setStatus(AuthStatus.AUTHENTICATED))
+      .catch(() => setStatus(AuthStatus.UNAUTHENTICATED));
+  }, []);
+
   /**
-   * @description Lets axiosInstance's response interceptor force a logout on a 401 (expired/
-   * invalid token) - it lives outside the React tree, so this is how it reaches this state.
+   * @description Lets axiosInstance's response interceptor force a logout once a refresh fails -
+   * it lives outside the React tree, so this is how it reaches this state.
    */
   useEffect(() => {
     setUnauthorizedListener(logout);
     return () => setUnauthorizedListener(null);
   }, [logout]);
+
+  const value = useMemo(() => ({ status, login, logout }), [status, login, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

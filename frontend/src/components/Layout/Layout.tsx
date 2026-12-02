@@ -1,7 +1,9 @@
-import { Button, Layout as AntLayout, Menu } from 'antd';
-import { GlobalOutlined, LogoutOutlined } from '@ant-design/icons';
+import { Button, Layout as AntLayout, Menu, Popconfirm } from 'antd';
+import { GlobalOutlined, LogoutOutlined, PoweroffOutlined } from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../features/auth/hooks/useAuth';
+import { useLogoutMutation } from '../../features/auth/hooks/useLogoutMutation';
+import { useLogoutAllMutation } from '../../features/auth/hooks/useLogoutAllMutation';
 import { Routes } from '../../constants/routes.constants';
 import { BrandMark } from '../BrandMark/BrandMark';
 import { ThemeToggle } from '../ThemeToggle/ThemeToggle';
@@ -18,13 +20,19 @@ export const Layout = () => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { logout } = useAuth();
+  const { mutate: requestLogout, isPending: isLoggingOut } = useLogoutMutation();
+  const { mutate: requestLogoutAll, isPending: isLoggingOutAll } = useLogoutAllMutation();
 
   const selectedKeys = NAV_ROUTES.filter((route) => pathname.startsWith(route));
 
-  const handleLogout = () => {
+  const endSession = () => {
     logout();
     void navigate(Routes.LOGIN, { replace: true });
   };
+
+  // This browser signs out even if the request fails; "everywhere" only once the backend confirms.
+  const handleLogout = () => requestLogout(undefined, { onSettled: endSession });
+  const handleLogoutAll = () => requestLogoutAll(undefined, { onSuccess: endSession });
 
   return (
     <AntLayout className="admin-layout">
@@ -52,9 +60,24 @@ export const Layout = () => {
           >
             View public site
           </Button>
-          <Button type="text" icon={<LogoutOutlined />} onClick={handleLogout}>
+          <Button
+            type="text"
+            icon={<LogoutOutlined />}
+            onClick={handleLogout}
+            loading={isLoggingOut}
+          >
             Log out
           </Button>
+          <Popconfirm
+            title="Log out everywhere?"
+            description="Every device signed in to this account will be signed out."
+            okText="Log out everywhere"
+            onConfirm={handleLogoutAll}
+          >
+            <Button type="text" icon={<PoweroffOutlined />} loading={isLoggingOutAll}>
+              Log out everywhere
+            </Button>
+          </Popconfirm>
         </div>
       </Sider>
       <AntLayout>

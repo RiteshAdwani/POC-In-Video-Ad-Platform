@@ -1,21 +1,18 @@
-import { ACCESS_TOKEN_KEY } from '../constants/auth.constants';
+import { ACCESS_TOKEN_STORAGE_KEY } from '../constants/auth.constants';
 
 /**
- * @description Reads the stored access token, or null if the admin isn't signed in.
+ * @description Reads the access token, or null if this tab has none. It's kept in sessionStorage
+ * so a reload reuses it instead of asking /auth/refresh for a new one.
  */
-export const getAuthToken = (): string | null => localStorage.getItem(ACCESS_TOKEN_KEY);
+export const getAccessToken = (): string | null => sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
 
 /**
- * @description Persists the access token after a successful login.
+ * @description Stores a new access token after login or refresh, or null to clear it on logout.
  */
-export const setAuthToken = (token: string): void => {
-  localStorage.setItem(ACCESS_TOKEN_KEY, token);
-};
-
-/**
- * @description Clears the stored access token on logout, or once the server rejects it as
- * expired/invalid.
- */
-export const clearAuthToken = (): void => {
-  localStorage.removeItem(ACCESS_TOKEN_KEY);
+export const setAccessToken = (token: string | null): void => {
+  if (token) {
+    sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
+  } else {
+    sessionStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+  }
 };

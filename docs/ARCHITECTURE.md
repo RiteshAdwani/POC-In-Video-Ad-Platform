@@ -25,6 +25,7 @@ constraint and index names follow the same `{table}_{column}_{pkey|fkey|key|idx}
 | ---------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `User`           | Owns videos and advertisements; everything else is scoped to one of these, transitively     | `email` (unique), `passwordHash` (null for a user who only signs in through Google or Microsoft), `emailVerifiedAt` (null until verified)                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `Identity`       | One Google or Microsoft sign-in linked to a user; deleted with its user                     | `provider` (GOOGLE/MICROSOFT), `providerUserId` (the provider's `sub`), unique together so one external account belongs to at most one user; `email`, `emailVerified` (as the provider reported them), `lastLoginAt`                                                                                                                                                                                                                                                                                                                                                     |
+| `RefreshToken`   | One refresh token in a login's rotation chain; deleted with its user                        | `tokenHash` (SHA-256 of the cookie value, unique — the raw token is never stored), `familyId` (shared by every token rotated from one login), `replacedById` (null while current; points at its successor once rotated), `revokedAt`, `expiresAt`, `userAgent` (a label for a future sessions list, never a security check)                                                                                                                                                                                                                                              |
 | `Video`          | Metadata only — the file itself lives at Cloudinary                                         | `status` (PROCESSING/READY/FAILED), `externalId` (Cloudinary `public_id`), `playbackUrl` (null until READY), `durationSeconds` (captured from Cloudinary at the PROCESSING→READY transition, or on a later on-demand `GET /:id/status` call if it was still missing then — see `checkAndUpdateVideoStatus`; only ever backfilled if that endpoint happens to be hit again for the video, since the background poller stops tracking a video once it's READY), `userId` (column `admin_id`), `deletedAt` (soft-delete only — see [Deletion behavior](#deletion-behavior)) |
 | `Advertisement`  | A reusable ad creative — an image or video asset, placeable on many videos                  | `assetType` (IMAGE/VIDEO), `assetUrl`, `clickThroughUrl` (nullable, http/https only), `userId` (column `admin_id`), `deletedAt` (soft-delete only — see [Deletion behavior](#deletion-behavior))                                                                                                                                                                                                                                                                                                                                                                         |
 | `AdPlacement`    | One instance of an `Advertisement` on one `Video`, at one position                          | `adType` (PRE_ROLL/MID_ROLL/BANNER_OVERLAY — the placement's own role, independent of the creative's fixed asset type), `startOffsetSeconds`, `durationSeconds` (banner-only), `skipAfterSeconds` (null = not skippable), `deletedAt` (soft-delete only — see [Deletion behavior](#deletion-behavior))                                                                                                                                                                                                                                                                   |
@@ -112,9 +113,11 @@ split across domains).
 ### Request pipeline (`app.ts`)
 
 ```
-requestContext  →  helmet()  →  cors({ origin: CORS_ORIGIN })  →  express.json()  →  pinoHttp (access log)
+requestContext  →  helmet()  →  cors({ origin: CORS_ORIGIN, credentials })  →  express.json()
+  →  cookieParser()  →  pinoHttp (access log)
   →  GET /health
-  →  /api/v1/{auth, public}          (rate limited per route, by IP)
+  →  /api/v1/auth                    →  requireAllowedOrigin  (login rate limited by IP)
+  →  /api/v1/public                  (rate limited per route, by IP)
   →  /api/v1/{videos, advertisements, dashboard, aggregation}
        →  requireAuth  →  authenticatedApiRateLimiter (by user)
   →  errorHandler (global, last — 4-arg signature)
@@ -126,15 +129,15 @@ context and never leaks its internals to the client.
 
 ### Module map
 
-| Module           | Route prefix             | Auth                                                       | Purpose                                                                                                                                                                                                                                                                                                                               |
-| ---------------- | ------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth`           | `/api/v1/auth`           | none                                                       | `POST /login` — verifies email/bcrypt password, issues a JWT; a user with no password gets the same 401 as a wrong one                                                                                                                                                                                                                |
-| `videos`         | `/api/v1/videos`         | `requireAuth` + `requireOwnership` on per-id routes        | Admin CRUD for videos: multipart upload (streamed to Cloudinary, no local copy kept), paginated + searchable list, get-by-id (own videos, includes ad-placement count), on-demand status check, update, delete (soft delete — see [Deletion behavior](#deletion-behavior)). Mounts `adPlacements` nested under `/:videoId/placements` |
-| `advertisements` | `/api/v1/advertisements` | `requireAuth` + `requireOwnership`                         | Admin CRUD for reusable ad creatives, with the same paginated + searchable list shape as `videos`; `GET /:id/placements` lists every video an ad is placed on                                                                                                                                                                         |
-| `adPlacements`   | nested under `videos`    | `requireAuth`; ownership derived from the **parent video** | Create/list/update/delete one placement of an ad on a video, with the placement business rules below                                                                                                                                                                                                                                  |
-| `dashboard`      | `/api/v1/dashboard`      | `requireAuth`                                              | `GET /` — impressions/completions/skips/clicks/CTR/completion-rate/skip-rate/video-completion-rate + a daily trend series, scoped to the caller's own videos (optionally narrowed to one video, placement, or advertisement), reading only `DailyCount`                                                                               |
-| `aggregation`    | `/api/v1/aggregation`    | `requireAuth`, no ownership check (system-wide)            | `POST /runs` — manually (re)aggregates one day, bypassing the scheduler's grace window — the "a client disputes a number" correction path                                                                                                                                                                                             |
-| `public`         | `/api/v1/public`         | **none, deliberately**                                     | `GET /videos` (public catalog, paginated + searchable, same shape as the admin lists), `GET /videos/:id/playback` (playback URL + ad list), `POST /events` (event ingestion). This module never imports the admin write controllers — see [DECISIONS.md](DECISIONS.md#read-only-enforcement)                                          |
+| Module           | Route prefix             | Auth                                                                                 | Purpose                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `auth`           | `/api/v1/auth`           | none, except `logout-all` (`requireAuth`); every route behind `requireAllowedOrigin` | `POST /login` — verifies email/bcrypt password, returns a JWT access token and sets the refresh cookie; a user with no password gets the same 401 as a wrong one. `POST /refresh` — rotates the refresh token (see [Sessions](#sessions-access-and-refresh-tokens)). `POST /logout` — revokes this login's family. `POST /logout-all` — revokes every login the user has |
+| `videos`         | `/api/v1/videos`         | `requireAuth` + `requireOwnership` on per-id routes                                  | Admin CRUD for videos: multipart upload (streamed to Cloudinary, no local copy kept), paginated + searchable list, get-by-id (own videos, includes ad-placement count), on-demand status check, update, delete (soft delete — see [Deletion behavior](#deletion-behavior)). Mounts `adPlacements` nested under `/:videoId/placements`                                    |
+| `advertisements` | `/api/v1/advertisements` | `requireAuth` + `requireOwnership`                                                   | Admin CRUD for reusable ad creatives, with the same paginated + searchable list shape as `videos`; `GET /:id/placements` lists every video an ad is placed on                                                                                                                                                                                                            |
+| `adPlacements`   | nested under `videos`    | `requireAuth`; ownership derived from the **parent video**                           | Create/list/update/delete one placement of an ad on a video, with the placement business rules below                                                                                                                                                                                                                                                                     |
+| `dashboard`      | `/api/v1/dashboard`      | `requireAuth`                                                                        | `GET /` — impressions/completions/skips/clicks/CTR/completion-rate/skip-rate/video-completion-rate + a daily trend series, scoped to the caller's own videos (optionally narrowed to one video, placement, or advertisement), reading only `DailyCount`                                                                                                                  |
+| `aggregation`    | `/api/v1/aggregation`    | `requireAuth`, no ownership check (system-wide)                                      | `POST /runs` — manually (re)aggregates one day, bypassing the scheduler's grace window — the "a client disputes a number" correction path                                                                                                                                                                                                                                |
+| `public`         | `/api/v1/public`         | **none, deliberately**                                                               | `GET /videos` (public catalog, paginated + searchable, same shape as the admin lists), `GET /videos/:id/playback` (playback URL + ad list), `POST /events` (event ingestion). This module never imports the admin write controllers — see [DECISIONS.md](DECISIONS.md#read-only-enforcement)                                                                             |
 
 ### Ownership pattern
 
@@ -147,6 +150,35 @@ every route param), so `/videos/A/placements/<a placement on B>` 404s rather tha
 
 The shared Pino logger redacts `req.headers.authorization` and `req.headers.cookie`, so the
 per-request access log never records a reusable admin token.
+
+### Sessions: access and refresh tokens
+
+Two tokens with different jobs:
+
+|            | Access token                                        | Refresh token                                                                   |
+| ---------- | --------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Form       | JWT, signed with `JWT_SECRET`                       | 32 random bytes (`lib/refreshToken.ts`), opaque                                 |
+| Lifetime   | `ACCESS_TOKEN_TTL_MINUTES` (default 10)             | 14 days                                                                         |
+| Travels as | `Authorization: Bearer …`, on every private request | the `refresh_token` cookie: `HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth` |
+| Checked by | signature only (`requireAuth`), no database read    | a `RefreshToken` row, looked up by hash                                         |
+| Revocable  | no — it expires                                     | yes — `revokedAt`                                                               |
+
+`POST /auth/refresh` (`auth.controller.ts`, `auth.service.ts`) decides by the row it finds:
+
+| Token state                                         | Result                                                                                                                                   |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| No cookie                                           | 401                                                                                                                                      |
+| Unknown, revoked or expired                         | 401, cookie cleared                                                                                                                      |
+| Current (`replacedById` null)                       | **Rotate:** in one transaction, create a successor in the same family, then set the old row's `replacedById` — new cookie + access token |
+| Rotated ≤ 30 s ago, or lost a simultaneous rotation | **Second tab:** access token only, no new cookie (tabs share the cookie jar, so the browser already holds the successor)                 |
+| Rotated > 30 s ago                                  | **Reuse:** revoke the whole family, log a warning, 401, cookie cleared                                                                   |
+
+The rotation's update is conditional (`WHERE replaced_by_id IS NULL`), so when two requests rotate
+the same token at once only one wins; the loser's successor is rolled back and it takes the
+second-tab path. The 30-second window is measured from the successor's `createdAt`.
+
+`requireAllowedOrigin` rejects any `/auth` request whose `Origin` header isn't in `CORS_ORIGIN`
+(403). A request with no `Origin` passes — browsers always send one on these POSTs.
 
 ### Request IDs (`middleware/requestContext.ts`)
 
@@ -353,24 +385,29 @@ a real Postgres:
   every table except Prisma's migration history before each test, reading the table list from the
   schema. Files run one at a time, since they share the DB.
 - **Factories** (`tests/helpers/factories.ts`) insert users, videos, ads, placements and raw
-  events directly, and `authHeaderFor(user)` signs a real token — no login round trip.
+  events directly, and `authHeaderFor(user)` signs a real token — no login round trip. Refresh
+  tokens come from `issueRefreshToken`, and `tests/helpers/refreshCookie.ts` reads and sends the
+  cookie. `setupEnv.ts` pins `CORS_ORIGIN` to a test origin.
 - **Logging** is silent under `NODE_ENV=test`, so test output shows only results.
 
-| File                                                 | Proves                                                                                                                             |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `unit/adPlacements.validators.test.ts`               | Placement rules for every ad type: asset kind, offsets, durations, skip point                                                      |
-| `unit/events.schema.test.ts`                         | Event payload shape: ad-scoped `adId`, session id bounds, clock-skew bounds                                                        |
-| `unit/dashboard.stats.test.ts`                       | Stat derivation, missing event types, and every rate's zero-denominator guard                                                      |
-| `integration/testDatabase.test.ts`                   | Tests hit the `_test` database, migrations are applied, tables start empty                                                         |
-| `integration/events.dedup.test.ts`                   | The same event sent twice, re-stamped, or 10× concurrently is stored and counted once; distinct events are kept apart              |
-| `integration/events.ingestion.test.ts`               | Out-of-order events are accepted; invalid ones are rejected and never stored                                                       |
-| `integration/aggregation.test.ts`                    | Day recounts are idempotent, late arrivals are picked up, the dashboard reads from `DailyCount`                                    |
-| `integration/advertisements.clickThroughUrl.test.ts` | `javascript:`, `data:` and other non-http(s) click-through links are rejected with 400 on create and update                        |
-| `integration/requestContext.test.ts`                 | Every request gets its own server-generated id, whatever the caller sends, and error bodies carry the same id as the header        |
-| `integration/auth.login.test.ts`                     | The right email and password get a token for that user; a wrong password, unknown email or password-less user all get the same 401 |
-| `integration/authorization.test.ts`                  | 401 without a valid token; 404 on every other user's video, ad, placement and stats, with rows unchanged                           |
-| `integration/videoHosting.upload.test.ts`            | What the admin sees when the host is slow, errors or is unavailable during upload                                                  |
-| `integration/videoHosting.processing.test.ts`        | What the admin and player see while status checks fail, recover or time out                                                        |
+| File                                                 | Proves                                                                                                                                                                                                                                       |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unit/adPlacements.validators.test.ts`               | Placement rules for every ad type: asset kind, offsets, durations, skip point                                                                                                                                                                |
+| `unit/events.schema.test.ts`                         | Event payload shape: ad-scoped `adId`, session id bounds, clock-skew bounds                                                                                                                                                                  |
+| `unit/dashboard.stats.test.ts`                       | Stat derivation, missing event types, and every rate's zero-denominator guard                                                                                                                                                                |
+| `integration/testDatabase.test.ts`                   | Tests hit the `_test` database, migrations are applied, tables start empty                                                                                                                                                                   |
+| `integration/events.dedup.test.ts`                   | The same event sent twice, re-stamped, or 10× concurrently is stored and counted once; distinct events are kept apart                                                                                                                        |
+| `integration/events.ingestion.test.ts`               | Out-of-order events are accepted; invalid ones are rejected and never stored                                                                                                                                                                 |
+| `integration/aggregation.test.ts`                    | Day recounts are idempotent, late arrivals are picked up, the dashboard reads from `DailyCount`                                                                                                                                              |
+| `integration/advertisements.clickThroughUrl.test.ts` | `javascript:`, `data:` and other non-http(s) click-through links are rejected with 400 on create and update                                                                                                                                  |
+| `integration/requestContext.test.ts`                 | Every request gets its own server-generated id, whatever the caller sends, and error bodies carry the same id as the header                                                                                                                  |
+| `integration/auth.login.test.ts`                     | The right email and password get a token for that user and a refresh cookie with the right flags, storing only its hash in a new family; a wrong password, unknown email or password-less user all get the same 401 and no cookie            |
+| `integration/auth.refresh.test.ts`                   | Rotation links old to new in one family; a reuse after 30 s revokes the family; a reuse within 30 s gets an access token and no cookie; of two simultaneous rotations exactly one wins; missing, unknown, revoked and expired tokens get 401 |
+| `integration/auth.logout.test.ts`                    | Logout revokes the whole family and always clears the cookie; logout-all revokes every login of that user only, and needs an access token                                                                                                    |
+| `integration/auth.origin.test.ts`                    | A foreign `Origin` gets 403 on `/auth` routes before any token is touched; the frontend origin and a missing `Origin` pass                                                                                                                   |
+| `integration/authorization.test.ts`                  | 401 without a valid token; 404 on every other user's video, ad, placement and stats, with rows unchanged                                                                                                                                     |
+| `integration/videoHosting.upload.test.ts`            | What the admin sees when the host is slow, errors or is unavailable during upload                                                                                                                                                            |
+| `integration/videoHosting.processing.test.ts`        | What the admin and player see while status checks fail, recover or time out                                                                                                                                                                  |
 
 ---
 
@@ -397,13 +434,18 @@ destination) and nested under a shared `<Layout>` (sidebar shell).
 
 ### Auth
 
-- `AuthProvider`/`useAuth`: `isAuthenticated` derived from `Boolean(getAuthToken())`; `login()`/
-  `logout()` are the one place the stored token (localStorage) and React state update together.
-- `axiosInstance`'s response interceptor: any `401` other than login's own calls
-  `notifyUnauthorized()` — a tiny pub/sub (`authEvents.ts`) that reaches `AuthProvider.logout`
-  from outside the React tree without a circular import. This is the auto-logout mechanism: an
-  expired/invalid token immediately logs the admin out rather than leaving them stuck re-hitting a
-  failing request.
+- The access token lives in **`sessionStorage`** (`lib/authToken.ts`), never in `localStorage`:
+  it survives a reload, so a reload doesn't mint a new token, and it's gone when the tab closes.
+  The refresh token is an `HttpOnly` cookie the page can't read; auth requests send it with
+  `withCredentials`.
+- `AuthProvider`/`useAuth`: a tab that already holds a token starts `authenticated`. A new tab
+  starts `loading` and calls `/auth/refresh` to restore the session from the cookie; route guards
+  show a spinner until it answers. `logout()` clears the token and the query cache.
+- `axiosInstance`'s response interceptor: a `401` triggers one refresh and a retry of the request.
+  All callers share **one in-flight refresh promise** (`refreshAccessToken`), so parallel 401s (or
+  StrictMode's double mount) send a single refresh. If the refresh fails, `notifyUnauthorized()`
+  — a tiny pub/sub (`authEvents.ts`) — reaches `AuthProvider.logout` from outside the React tree.
+- The sidebar has **Log out** (this browser) and **Log out everywhere** (every session).
 
 ### Data fetching convention (every hook follows this)
 
@@ -552,6 +594,12 @@ service's real public origin instead of `http://localhost:<port>`.
 
 The backend's `cors` middleware (`CORS_ORIGIN`) handles the resulting cross-origin calls in both
 environments.
+
+The refresh cookie is `SameSite=Lax`, so the browser only sends it when the frontend and backend
+are the **same site** (same registrable domain). Locally they are (`localhost`). In production
+they must be too — e.g. `app.example.com` and `api.example.com`, or `/api` proxied through the
+frontend host. Two `*.onrender.com` services are different sites (`onrender.com` is a public
+suffix), so there the cookie is never sent and sessions end when the access token expires.
 
 Render puts one proxy in front of the backend, so `TRUST_PROXY=1` there (rate limiting counts by
 the real client IP); locally it stays `0`.

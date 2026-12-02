@@ -7,3 +7,6 @@ export type LoginRequestDto = {
 export type LoginResponseDto = {
   accessToken: string;
 };
+
+// /auth/refresh answers with the same payload as login.
+export type RefreshResponseDto = LoginResponseDto;

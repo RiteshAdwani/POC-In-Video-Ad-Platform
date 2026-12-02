@@ -28,6 +28,12 @@ export class UnauthorizedError extends AppError {
   readonly code = ErrorCode.UNAUTHORIZED;
 }
 
+/** The caller is identified but not allowed to make this request. */
+export class ForbiddenError extends AppError {
+  readonly statusCode = StatusCodes.FORBIDDEN;
+  readonly code = ErrorCode.FORBIDDEN;
+}
+
 /** Requested resource doesn't exist (or isn't owned by the caller). */
 export class NotFoundError extends AppError {
   readonly statusCode = StatusCodes.NOT_FOUND;
