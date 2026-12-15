@@ -4,6 +4,7 @@ export const ApiSuccessMessages = {
   TOKEN_REFRESHED: 'Session refreshed',
   LOGGED_OUT: 'Logged out',
   LOGGED_OUT_EVERYWHERE: 'Logged out of every session',
+  AUTH_PROVIDERS_FETCHED: 'Sign-in providers fetched',
   VIDEO_UPLOADED: 'Video uploaded successfully and is currently processing',
   VIDEO_STATUS_FETCHED: 'Video status fetched successfully',
   VIDEOS_FETCHED: 'Videos fetched successfully',

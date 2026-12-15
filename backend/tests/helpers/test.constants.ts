@@ -40,6 +40,41 @@ export const TEST_USER_AGENT = 'FrameCue-Test-Browser/1.0';
 // The frontend origin the tests run with, and a site that must never be let in.
 export const TEST_ALLOWED_ORIGIN = 'http://app.framecue.test';
 export const TEST_FOREIGN_ORIGIN = 'https://evil.example';
+// Signs the OAuth state cookie in tests - any value works, it just has to be set.
+export const TEST_COOKIE_SECRET = 'test-cookie-secret';
+// The fake Google server the OAuth tests sign in against - a fixed port, so the issuer URL can be
+// set before the app reads its env.
+export const TEST_FAKE_GOOGLE_PORT = 8765;
+export const TEST_FAKE_GOOGLE_HOST = 'localhost';
+export const TEST_GOOGLE_ISSUER_URL = `http://${TEST_FAKE_GOOGLE_HOST}:${TEST_FAKE_GOOGLE_PORT}`;
+export const TEST_FAKE_GOOGLE_KEY_ALGORITHM = 'RS256';
+export const TEST_GOOGLE_PROVIDER = 'google';
+export const TEST_GOOGLE_CLIENT_ID = 'test-google-client-id';
+export const TEST_GOOGLE_CLIENT_SECRET = 'test-google-client-secret';
+// Where the callback sends the browser back to - the test frontend.
+export const TEST_FRONTEND_CALLBACK_URL = 'http://app.framecue.test/auth/callback';
+// The Google endpoint /start sends the browser to, and the callback Google is told to return to.
+export const TEST_FAKE_GOOGLE_AUTHORIZE_URL = `${TEST_GOOGLE_ISSUER_URL}/authorize`;
+export const TEST_GOOGLE_REDIRECT_URI = 'http://localhost:8000/api/v1/auth/oauth/google/callback';
+// Written out rather than read from the app's constants, so a wrong path or flag fails the test.
+export const TEST_OAUTH_STATE_COOKIE_ATTRIBUTES = [
+  'HttpOnly',
+  'Secure',
+  'SameSite=Lax',
+  'Path=/api/v1/auth/oauth',
+];
+// How Express deletes a cookie: an expiry date long past.
+export const TEST_COOKIE_DELETED_EXPIRES = 'Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+// Values that break one check each in the OAuth callback.
+export const TEST_UNLINKED_GOOGLE_SUB = 'google-account-nobody-linked';
+export const TEST_GOOGLE_NEW_EMAIL = 'new-address@example.test';
+export const TEST_FORGED_OAUTH_STATE = 'forged-state';
+export const TEST_WRONG_NONCE = 'wrong-nonce';
+export const TEST_OTHER_CLIENT_ID = 'some-other-app';
+export const TEST_WRONG_ISSUER_URL = 'https://not-google.example';
+// How long ago the "expired" ID token ran out - far past any clock-skew allowance.
+export const TEST_ID_TOKEN_EXPIRED_AGO_SECONDS = 60 * 60;
+export const TEST_UNKNOWN_OAUTH_PROVIDER = 'yahoo';
 // A refresh token value no row was ever issued for.
 export const TEST_UNKNOWN_REFRESH_TOKEN = 'never-issued-refresh-token';
 // How far in the past a token's expiry is moved, for "expired token" tests.
@@ -62,6 +97,9 @@ export const TestApiPaths = {
   refresh: () => '/api/v1/auth/refresh',
   logout: () => '/api/v1/auth/logout',
   logoutAll: () => '/api/v1/auth/logout-all',
+  authProviders: () => '/api/v1/auth/providers',
+  oauthStart: (provider: string) => `/api/v1/auth/oauth/${provider}/start`,
+  oauthCallback: (provider: string) => `/api/v1/auth/oauth/${provider}/callback`,
   events: () => '/api/v1/public/events',
   dashboard: () => '/api/v1/dashboard',
   videos: () => '/api/v1/videos',

@@ -114,7 +114,7 @@ split across domains).
 
 ```
 requestContext  →  helmet()  →  cors({ origin: CORS_ORIGIN, credentials })  →  express.json()
-  →  cookieParser()  →  pinoHttp (access log)
+  →  cookieParser(COOKIE_SECRET)  →  pinoHttp (access log)
   →  GET /health
   →  /api/v1/auth                    →  requireAllowedOrigin  (login rate limited by IP)
   →  /api/v1/public                  (rate limited per route, by IP)
@@ -129,15 +129,15 @@ context and never leaks its internals to the client.
 
 ### Module map
 
-| Module           | Route prefix             | Auth                                                                                 | Purpose                                                                                                                                                                                                                                                                                                                                                                  |
-| ---------------- | ------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `auth`           | `/api/v1/auth`           | none, except `logout-all` (`requireAuth`); every route behind `requireAllowedOrigin` | `POST /login` — verifies email/bcrypt password, returns a JWT access token and sets the refresh cookie; a user with no password gets the same 401 as a wrong one. `POST /refresh` — rotates the refresh token (see [Sessions](#sessions-access-and-refresh-tokens)). `POST /logout` — revokes this login's family. `POST /logout-all` — revokes every login the user has |
-| `videos`         | `/api/v1/videos`         | `requireAuth` + `requireOwnership` on per-id routes                                  | Admin CRUD for videos: multipart upload (streamed to Cloudinary, no local copy kept), paginated + searchable list, get-by-id (own videos, includes ad-placement count), on-demand status check, update, delete (soft delete — see [Deletion behavior](#deletion-behavior)). Mounts `adPlacements` nested under `/:videoId/placements`                                    |
-| `advertisements` | `/api/v1/advertisements` | `requireAuth` + `requireOwnership`                                                   | Admin CRUD for reusable ad creatives, with the same paginated + searchable list shape as `videos`; `GET /:id/placements` lists every video an ad is placed on                                                                                                                                                                                                            |
-| `adPlacements`   | nested under `videos`    | `requireAuth`; ownership derived from the **parent video**                           | Create/list/update/delete one placement of an ad on a video, with the placement business rules below                                                                                                                                                                                                                                                                     |
-| `dashboard`      | `/api/v1/dashboard`      | `requireAuth`                                                                        | `GET /` — impressions/completions/skips/clicks/CTR/completion-rate/skip-rate/video-completion-rate + a daily trend series, scoped to the caller's own videos (optionally narrowed to one video, placement, or advertisement), reading only `DailyCount`                                                                                                                  |
-| `aggregation`    | `/api/v1/aggregation`    | `requireAuth`, no ownership check (system-wide)                                      | `POST /runs` — manually (re)aggregates one day, bypassing the scheduler's grace window — the "a client disputes a number" correction path                                                                                                                                                                                                                                |
-| `public`         | `/api/v1/public`         | **none, deliberately**                                                               | `GET /videos` (public catalog, paginated + searchable, same shape as the admin lists), `GET /videos/:id/playback` (playback URL + ad list), `POST /events` (event ingestion). This module never imports the admin write controllers — see [DECISIONS.md](DECISIONS.md#read-only-enforcement)                                                                             |
+| Module           | Route prefix             | Auth                                                                                 | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth`           | `/api/v1/auth`           | none, except `logout-all` (`requireAuth`); every route behind `requireAllowedOrigin` | `POST /login` — verifies email/bcrypt password, returns a JWT access token and sets the refresh cookie; a user with no password gets the same 401 as a wrong one. `POST /refresh` — rotates the refresh token (see [Sessions](#sessions-access-and-refresh-tokens)). `POST /logout` — revokes this login's family. `POST /logout-all` — revokes every login the user has. `GET /providers`, `GET /oauth/:provider/start`, `GET /oauth/:provider/callback` — Google sign-in (see [Sign in with Google](#sign-in-with-google)) |
+| `videos`         | `/api/v1/videos`         | `requireAuth` + `requireOwnership` on per-id routes                                  | Admin CRUD for videos: multipart upload (streamed to Cloudinary, no local copy kept), paginated + searchable list, get-by-id (own videos, includes ad-placement count), on-demand status check, update, delete (soft delete — see [Deletion behavior](#deletion-behavior)). Mounts `adPlacements` nested under `/:videoId/placements`                                                                                                                                                                                        |
+| `advertisements` | `/api/v1/advertisements` | `requireAuth` + `requireOwnership`                                                   | Admin CRUD for reusable ad creatives, with the same paginated + searchable list shape as `videos`; `GET /:id/placements` lists every video an ad is placed on                                                                                                                                                                                                                                                                                                                                                                |
+| `adPlacements`   | nested under `videos`    | `requireAuth`; ownership derived from the **parent video**                           | Create/list/update/delete one placement of an ad on a video, with the placement business rules below                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `dashboard`      | `/api/v1/dashboard`      | `requireAuth`                                                                        | `GET /` — impressions/completions/skips/clicks/CTR/completion-rate/skip-rate/video-completion-rate + a daily trend series, scoped to the caller's own videos (optionally narrowed to one video, placement, or advertisement), reading only `DailyCount`                                                                                                                                                                                                                                                                      |
+| `aggregation`    | `/api/v1/aggregation`    | `requireAuth`, no ownership check (system-wide)                                      | `POST /runs` — manually (re)aggregates one day, bypassing the scheduler's grace window — the "a client disputes a number" correction path                                                                                                                                                                                                                                                                                                                                                                                    |
+| `public`         | `/api/v1/public`         | **none, deliberately**                                                               | `GET /videos` (public catalog, paginated + searchable, same shape as the admin lists), `GET /videos/:id/playback` (playback URL + ad list), `POST /events` (event ingestion). This module never imports the admin write controllers — see [DECISIONS.md](DECISIONS.md#read-only-enforcement)                                                                                                                                                                                                                                 |
 
 ### Ownership pattern
 
@@ -178,7 +178,32 @@ the same token at once only one wins; the loser's successor is rolled back and i
 second-tab path. The 30-second window is measured from the successor's `createdAt`.
 
 `requireAllowedOrigin` rejects any `/auth` request whose `Origin` header isn't in `CORS_ORIGIN`
-(403). A request with no `Origin` passes — browsers always send one on these POSTs.
+(403). A request with no `Origin` passes — browsers always send one on these POSTs. The OAuth
+routes are page navigations, which usually carry no `Origin`; the `state` check protects those.
+
+### Sign in with Google
+
+`oauth.controller.ts` runs the OpenID Connect authorization code flow through `openid-client`.
+Providers are switched on by their keys: `config/oauthProviders.ts` includes Google only when
+`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set, and `GET /auth/providers` lists what's
+on, which is what the login page draws its buttons from.
+
+```
+Login page ──link──▶ GET /oauth/google/start
+                       · discovery (cached per provider, lib/oidcProviders.ts)
+                       · new state + nonce + PKCE verifier → signed oauth_state cookie
+                     ◀── 302 to Google
+Google ──302──▶ GET /oauth/google/callback?code&state
+                       · read and delete the oauth_state cookie
+                       · swap the code for tokens; check state, nonce, PKCE and the ID token
+                       · resolveOAuthSignIn (oauth.service.ts): match identities on (provider, sub)
+                     ◀── 302 to FRONTEND_URL/auth/callback, with the refresh cookie on success
+                         or ?error=<code> otherwise
+```
+
+The callback starts a session the same way a password login does (`issueRefreshToken`), so
+everything after it is the refresh flow above. Matching rules and error codes are in
+[DECISIONS.md](DECISIONS.md#sign-in-with-google).
 
 ### Request IDs (`middleware/requestContext.ts`)
 

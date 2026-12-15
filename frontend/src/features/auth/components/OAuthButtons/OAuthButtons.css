@@ -1,0 +1,5 @@
+.oauth-buttons__divider.ant-divider {
+  margin: 20px 0;
+  color: var(--fc-text-subtle);
+  font-size: 13px;
+}

@@ -1,6 +1,7 @@
 import { createBrowserRouter, type RouteObject } from 'react-router-dom';
 import { Layout } from './components/Layout/Layout';
 import { LoginPage } from './pages/login/LoginPage';
+import { AuthCallbackPage } from './pages/authCallback/AuthCallbackPage';
 import { VideosPage } from './pages/videos/VideosPage';
 import { VideoDetailsPage } from './pages/videoDetails/VideoDetailsPage';
 import { AdsPage } from './pages/ads/AdsPage';
@@ -41,6 +42,7 @@ const routes: AppRoute[] = [
       </RequireGuest>
     ),
   },
+  { path: Routes.AUTH_CALLBACK, element: <AuthCallbackPage /> },
   { element: <Layout />, children: guardedAdminRoutes },
 ];
 

@@ -20,8 +20,9 @@ ends with what to point at if this exact thing gets probed in a walkthrough.
 11. [Indexing for dashboard volume](#indexing-for-dashboard-volume)
 12. [Rate limiting](#rate-limiting)
 13. [Sessions: token storage, rotation and CSRF](#sessions-token-storage-rotation-and-csrf)
-14. [Dependency override for `effect`](#dependency-override-for-effect)
-15. [Known gaps](#known-gaps)
+14. [Sign in with Google](#sign-in-with-google)
+15. [Dependency override for `effect`](#dependency-override-for-effect)
+16. [Known gaps](#known-gaps)
 
 ---
 
@@ -313,6 +314,64 @@ real tab is closed goes unnoticed until the family expires.
 
 ---
 
+## Sign in with Google
+
+**The question:** how does a Google sign-in become one of our sessions, what stops a forged or
+replayed callback, and who is allowed in?
+
+**The backend is the OAuth client.** "Continue with Google" is a plain link to
+`GET /api/v1/auth/oauth/google/start`. The backend redirects the browser to Google, Google
+redirects back to `GET .../callback` with a one-time `code`, and the backend swaps that code for
+Google's tokens over a direct server-to-server call, using the client secret. Google's tokens are
+read once, to learn who signed in, and then thrown away. The browser only ever gets our own
+refresh cookie, the same one a password login sets. The alternative, the SPA talking to Google
+itself, would put Google's tokens in the browser and need a public client with no secret.
+
+**Three checks, each against a different attack**, all from `openid-client` (OpenID Connect
+Core §3.1, RFC 9700 §2.1.1):
+
+| Check   | Stops                                                                                        |
+| ------- | -------------------------------------------------------------------------------------------- |
+| `state` | A callback the user didn't start: an attacker's link that logs the victim into their account |
+| `nonce` | An ID token captured from an earlier sign-in and replayed into this one                      |
+| PKCE    | A stolen `code` being redeemed by anyone but the server that started the sign-in             |
+
+`/start` generates all three and keeps them in the `oauth_state` cookie for the callback to check.
+The cookie is signed with `COOKIE_SECRET` (it can be read, but any change breaks the signature),
+`HttpOnly`, limited to `/api/v1/auth/oauth`, lives 10 minutes, and is deleted on the first
+callback. It is `SameSite=Lax`, not `Strict`: Google's redirect back is a navigation from another
+site, and `Strict` would leave the cookie behind.
+
+**Matching is by Google's account id, never by email.** An identity row links a Google `sub` (a
+permanent id Google never reuses) to one user:
+
+| Google sign-in                                                     | Result                                                              |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| `sub` is linked to a user                                          | Signed in; the row's `email`, `emailVerified`, `lastLoginAt` update |
+| Not linked, verified email matches an existing user                | `email_already_registered`: link it from a signed-in session        |
+| Not linked, anything else (including an unverified matching email) | `not_invited`                                                       |
+
+Nothing is created on a failed sign-in: no user, no identity, no session. An email can change
+hands and an unverified one proves nothing, so neither is ever enough to get into an account.
+Creating users is left to invites.
+
+**Errors are a redirect, not a status code.** The callback is a full-page navigation, not an API
+call, so a 403 JSON body would leave the user staring at raw JSON on the backend's domain. Every
+outcome redirects to the SPA's `/auth/callback`: with no query on success (the SPA's usual
+refresh-on-load picks up the new cookie), or with `?error=<code>` (`not_invited`,
+`email_already_registered`, `provider_unavailable`, `sign_in_failed`), which the page turns into a
+message. The codes are fixed strings, so nothing from the request is ever echoed into the page.
+
+**Limits.** If Google is unreachable during the code swap, the user sees `sign_in_failed` rather
+than `provider_unavailable`. The email match is exact, so a differently capitalized address isn't
+recognized as registered. A Google `code` used twice is refused by Google, not by us.
+
+**Point at:** `backend/src/modules/auth/oauth.controller.ts`, `oauth.service.ts`,
+`backend/src/lib/oidcProviders.ts`, `backend/src/constants/oauth.constants.ts`,
+`frontend/src/pages/authCallback/AuthCallbackPage.tsx`.
+
+---
+
 ## Dependency override for `effect`
 
 **The question:** why does the root `package.json` force a version of a package we never install
@@ -344,6 +403,9 @@ Honest, not swept under the rug — things the original brief calls for that are
 - **Production cookie setup.** The refresh cookie needs the frontend and backend on the same site
   (see Deployment shape in ARCHITECTURE.md). Two `*.onrender.com` services aren't, so there
   sessions end when the access token expires, until a custom domain or an `/api` proxy is added.
+- **No way to link a Google account in the app.** Google sign-in only admits an account already
+  linked in the `identities` table; until a connected-accounts page and invites exist, that row is
+  added by hand.
 - **No frontend tests.** The automated suite covers the backend only; the player's ad scheduling
   and the admin UI were verified manually in the browser.
 - **The video poller's loop itself isn't under test** — `checkAndUpdateVideoStatus`, which every
