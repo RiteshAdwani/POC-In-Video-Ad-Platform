@@ -5,10 +5,12 @@ import { BEARER_PREFIX } from '../../src/constants/auth.constants';
 import {
   AdType,
   AssetType,
+  IdentityProvider,
   PlaybackEventType,
   VideoStatus,
   type User,
   type AdPlacement,
+  type Identity,
   type Advertisement,
   type Prisma,
   type Video,
@@ -33,6 +35,25 @@ export const createUser = (overrides: Partial<Prisma.UserCreateInput> = {}): Pro
       passwordHash: randomUUID(),
       firstName: 'Test',
       lastName: 'User',
+      ...overrides,
+    },
+  });
+
+/**
+ * @description Links a Google account to the user - the guest-list entry a Google sign-in needs.
+ * The Google account id (sub) is random unless overridden.
+ */
+export const createGoogleIdentity = (
+  user: User,
+  overrides: Partial<Prisma.IdentityUncheckedCreateInput> = {},
+): Promise<Identity> =>
+  prisma.identity.create({
+    data: {
+      userId: user.id,
+      provider: IdentityProvider.GOOGLE,
+      providerUserId: `google-${randomUUID()}`,
+      email: user.email,
+      emailVerified: true,
       ...overrides,
     },
   });

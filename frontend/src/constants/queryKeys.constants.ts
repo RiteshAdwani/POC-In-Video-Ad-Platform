@@ -2,6 +2,7 @@ export const QueryKeys = {
   LOGIN: 'login',
   LOGOUT: 'logout',
   LOGOUT_ALL: 'logoutAll',
+  AUTH_PROVIDERS: 'authProviders',
   VIDEOS: 'videos',
   ADS: 'ads',
   AD_PLACEMENTS: 'adPlacements',

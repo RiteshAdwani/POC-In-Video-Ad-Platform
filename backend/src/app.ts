@@ -33,7 +33,8 @@ app.use(helmet());
 // sends in credentials mode. Only CORS_ORIGIN may read the responses.
 app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
 app.use(express.json());
-app.use(cookieParser());
+// The secret lets handlers set and read signed cookies (req.signedCookies).
+app.use(cookieParser(env.COOKIE_SECRET));
 
 // Logs every request/response (method, path, status, duration) automatically - one line per
 // request, no manual logging calls needed in each route.

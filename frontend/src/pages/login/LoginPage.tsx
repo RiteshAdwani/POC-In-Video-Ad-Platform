@@ -3,6 +3,7 @@ import { Divider, Typography } from 'antd';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { Routes } from '../../constants/routes.constants';
 import { LoginShowcase } from '../../features/auth/components/LoginShowcase/LoginShowcase';
+import { OAuthButtons } from '../../features/auth/components/OAuthButtons/OAuthButtons';
 import { SignInForm } from '../../features/auth/components/SignInForm/SignInForm';
 import { ThemeToggle } from '../../components/ThemeToggle/ThemeToggle';
 import './LoginPage.css';
@@ -30,6 +31,8 @@ export const LoginPage = () => (
         <Text type="secondary" className="login-page__subtitle">
           Admin access to your videos and ads
         </Text>
+
+        <OAuthButtons />
 
         <SignInForm />
 

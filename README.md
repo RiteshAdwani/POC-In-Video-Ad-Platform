@@ -1,5 +1,7 @@
 # FrameCue — In-Video Ad Platform
 
+**Live demo:** https://poc-in-video-ad-platform.onrender.com
+
 A POC platform for attaching and tracking ads on hosted video content: admins upload videos and
 attach pre-roll, mid-roll, and banner-overlay ads to them; an unauthenticated public player plays
 each video with its ads injected at the right moment and reports what actually happened; an admin
@@ -20,16 +22,16 @@ against.
 
 ## What it actually does
 
-| Actor             | Auth                                                       | Can do                                                                                                                                                                                           |
-| ----------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Admin**         | Short-lived JWT + rotating refresh cookie, issued at login | Upload videos; create/edit/delete reusable ad creatives; attach/edit/remove ad placements on their own videos; view an analytics dashboard — all scoped to their own inventory only              |
-| **Public player** | None, by design                                            | Fetch a video's playback config (URL + its ads) and submit playback events. Cannot create, edit, or delete anything — there is no write path from the public side into video or ad configuration |
+| Actor             | Auth                                                                                 | Can do                                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Admin**         | Short-lived JWT + rotating refresh cookie, issued at login with a password or Google | Upload videos; create/edit/delete reusable ad creatives; attach/edit/remove ad placements on their own videos; view an analytics dashboard — all scoped to their own inventory only              |
+| **Public player** | None, by design                                                                      | Fetch a video's playback config (URL + its ads) and submit playback events. Cannot create, edit, or delete anything — there is no write path from the public side into video or ad configuration |
 
 ## Tech stack
 
 | Layer         | Stack                                                                                                                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backend       | Express + TypeScript, PostgreSQL via Prisma (`@prisma/adapter-pg`), Zod validation, Pino structured logging, JWT auth                                                                       |
+| Backend       | Express + TypeScript, PostgreSQL via Prisma (`@prisma/adapter-pg`), Zod validation, Pino structured logging, JWT auth, `openid-client` for Google sign-in                                   |
 | Frontend      | React 19 + TypeScript (strict) + Vite, React Router v7, antd v6, TanStack Query + Axios, `@ant-design/plots`                                                                                |
 | Video hosting | Cloudinary (real integration — upload + async transcode status polling), stubbed only for automated tests                                                                                   |
 | Infra         | Docker (multi-stage builds for both apps), `docker-compose` for local orchestration, nginx serving the built frontend as static files (the browser calls the backend's own origin directly) |
@@ -68,8 +70,32 @@ cp .env.example .env
 Every variable this project uses — and what each one is for — is documented directly in
 [.env.example](.env.example); fill in the blanks in your new `.env`. `NODE_ENV`/`PORT`/
 `CORS_ORIGIN`/`POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB` already have working local-dev
-defaults, so only `JWT_SECRET` and the three `CLOUDINARY_*` values need a real one of your own —
-the latter from your [Cloudinary dashboard](https://cloudinary.com/console).
+defaults, so only `JWT_SECRET`, `COOKIE_SECRET` and the three `CLOUDINARY_*` values need a real one
+of your own — the secrets can be any long random string (`openssl rand -hex 32`), the Cloudinary
+values come from your [Cloudinary dashboard](https://cloudinary.com/console).
+
+**Google sign-in is optional.** It stays off, with no button on the login page, until both
+`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. To turn it on, in
+[Google Cloud Console](https://console.cloud.google.com) → APIs & Services → Credentials, create an
+**OAuth client ID** of type **Web application**, with this authorized redirect URI:
+
+```
+http://localhost:8000/api/v1/auth/oauth/google/callback
+```
+
+While the consent screen is in testing, add your Google account as a test user.
+
+Google sign-in only admits a Google account already linked to a user (why:
+[Sign in with Google](docs/DECISIONS.md#sign-in-with-google)). To link yours, get its account id —
+the `sub` from `https://openidconnect.googleapis.com/v1/userinfo` in the
+[OAuth Playground](https://developers.google.com/oauthplayground) — and add the row:
+
+```bash
+docker compose exec -T postgres psql -U app -d in_video_ad_platform -c "
+  insert into identities (id, user_id, provider, provider_user_id, email_verified)
+  select gen_random_uuid(), id, 'GOOGLE', '<your sub>', false
+  from users where email = 'alice@example.com';"
+```
 
 One thing worth calling out since it's easy to get wrong: `DATABASE_URL`'s default is written for
 the _host's_ view of Postgres (`localhost:5432`, exposed by `docker-compose.yml`) and matches

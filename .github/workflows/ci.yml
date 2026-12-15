@@ -39,6 +39,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://app:app@localhost:5432/in_video_ad_platform?schema=public
       JWT_SECRET: ci-only-secret
+      COOKIE_SECRET: ci-only-cookie-secret
       CLOUDINARY_CLOUD_NAME: ci
       CLOUDINARY_API_KEY: ci
       CLOUDINARY_API_SECRET: ci
