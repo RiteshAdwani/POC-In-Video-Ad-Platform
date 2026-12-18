@@ -148,8 +148,10 @@ resource like `AdPlacement` has no `userId` of its own — ownership is derived 
 through its parent video, and that video must be the `:videoId` in the URL (the fetcher receives
 every route param), so `/videos/A/placements/<a placement on B>` 404s rather than editing B's.
 
-The shared Pino logger redacts `req.headers.authorization` and `req.headers.cookie`, so the
-per-request access log never records a reusable admin token.
+The shared Pino logger redacts the `authorization` and `cookie` request headers and the
+`set-cookie` response header, and the access log (`lib/accessLog.ts`) hides the value of an OAuth
+`code` in the logged URL, so no log line holds an access token, a refresh token, the OAuth state
+cookie or a code that could be exchanged for tokens.
 
 ### Sessions: access and refresh tokens
 

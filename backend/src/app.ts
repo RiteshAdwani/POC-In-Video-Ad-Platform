@@ -2,12 +2,11 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
-import pinoHttp from 'pino-http';
 import { StatusCodes } from 'http-status-codes';
 import { env } from './config/env';
 import { ApiRoutePrefixes } from './constants/apiRoutes.constants';
 import { logger } from './lib/logger';
-import { getRequestId } from './lib/requestContext';
+import { createAccessLogger } from './lib/accessLog';
 import { errorHandler } from './middleware/errorHandler';
 import { requestContext } from './middleware/requestContext';
 import { requireAuth } from './middleware/requireAuth';
@@ -38,8 +37,7 @@ app.use(cookieParser(env.COOKIE_SECRET));
 
 // Logs every request/response (method, path, status, duration) automatically - one line per
 // request, no manual logging calls needed in each route.
-// genReqId: the access log's req.id is the same request id as everywhere else.
-app.use(pinoHttp({ logger, genReqId: (req) => getRequestId() ?? req.id }));
+app.use(createAccessLogger(logger));
 
 app.get('/health', (_req, res) => {
   res.status(StatusCodes.OK).json({ status: 'ok' });

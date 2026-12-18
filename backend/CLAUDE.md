@@ -80,8 +80,9 @@ tests/
   `requestId` on every line during a request (Pino `mixin` over `AsyncLocalStorage`), so never
   pass the id around by hand.
 - Log the error object first: `logger.error(error, 'What failed, for which id')`.
-- Never log secrets or tokens. The access log already redacts `authorization` and `cookie`
-  headers (`LOG_REDACT_PATHS`).
+- Never log secrets or tokens. The access log already redacts the `authorization` and `cookie`
+  request headers and the `set-cookie` response header (`LOG_REDACT_PATHS`), and the value of any
+  query parameter in `LOG_REDACT_QUERY_PARAMS` (`lib/accessLog.ts`).
 
 ## Comments and docs
 
