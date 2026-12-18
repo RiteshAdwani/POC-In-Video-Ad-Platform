@@ -37,6 +37,8 @@ services:
       # env_file below, which flips the logger to pino-pretty (a devDependency, not present in
       # this production image) and crashes the container on every start.
       NODE_ENV: production
+      # The frontend's nginx forwards every API call, so it is the one proxy in front of the backend.
+      TRUST_PROXY: 1
     depends_on:
       postgres:
         condition: service_healthy
@@ -56,11 +58,10 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
-      args:
-        # Baked into the JS bundle at build time (see Dockerfile) - the backend's port is already
-        # published to the host below, so the browser can reach it directly at this address, the
-        # same way it reaches the backend's real public URL directly in production.
-        VITE_BACKEND_ORIGIN: http://localhost:${PORT}
+    environment:
+      # Where nginx forwards /api - the backend over Compose's internal network, the same way it
+      # forwards to the backend's public URL in production.
+      BACKEND_URL: http://backend:${PORT}
     ports:
       - '5173:3000'
     depends_on:

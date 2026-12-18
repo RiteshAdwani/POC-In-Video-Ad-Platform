@@ -29,19 +29,19 @@ against.
 
 ## Tech stack
 
-| Layer         | Stack                                                                                                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backend       | Express + TypeScript, PostgreSQL via Prisma (`@prisma/adapter-pg`), Zod validation, Pino structured logging, JWT auth, `openid-client` for Google sign-in                                   |
-| Frontend      | React 19 + TypeScript (strict) + Vite, React Router v7, antd v6, TanStack Query + Axios, `@ant-design/plots`                                                                                |
-| Video hosting | Cloudinary (real integration — upload + async transcode status polling), stubbed only for automated tests                                                                                   |
-| Infra         | Docker (multi-stage builds for both apps), `docker-compose` for local orchestration, nginx serving the built frontend as static files (the browser calls the backend's own origin directly) |
+| Layer         | Stack                                                                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backend       | Express + TypeScript, PostgreSQL via Prisma (`@prisma/adapter-pg`), Zod validation, Pino structured logging, JWT auth, `openid-client` for Google sign-in                  |
+| Frontend      | React 19 + TypeScript (strict) + Vite, React Router v7, antd v6, TanStack Query + Axios, `@ant-design/plots`                                                               |
+| Video hosting | Cloudinary (real integration — upload + async transcode status polling), stubbed only for automated tests                                                                  |
+| Infra         | Docker (multi-stage builds for both apps), `docker-compose` for local orchestration, nginx serving the built frontend as static files and forwarding `/api` to the backend |
 
 ## Architecture at a glance
 
 ```
-Browser ──▶ static frontend (React SPA)
-   │
-   └──────▶ Express API ──▶ Postgres
+Browser ──▶ nginx ──▶ static frontend (React SPA)
+              │
+              └── /api ──▶ Express API ──▶ Postgres
                   │
                   ├──▶ Cloudinary (video hosting/transcode)
                   │
@@ -50,7 +50,8 @@ Browser ──▶ static frontend (React SPA)
              · daily-count aggregation scheduler (1h)
 ```
 
-The browser calls the backend directly, with CORS allowing the frontend's origin.
+The browser only talks to the frontend's origin; nginx forwards `/api` calls to the backend, so
+the refresh cookie stays on one site.
 
 The full data model, request flows, and module-by-module breakdown live in
 **[ARCHITECTURE.md](docs/ARCHITECTURE.md)**. The reasoning behind every non-obvious choice — the

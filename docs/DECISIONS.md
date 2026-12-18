@@ -400,9 +400,6 @@ anything breaking silently.
 
 Honest, not swept under the rug — things the original brief calls for that aren't done yet:
 
-- **Production cookie setup.** The refresh cookie needs the frontend and backend on the same site
-  (see Deployment shape in ARCHITECTURE.md). Two `*.onrender.com` services aren't, so there
-  sessions end when the access token expires, until a custom domain or an `/api` proxy is added.
 - **No way to link a Google account in the app.** Google sign-in only admits an account already
   linked in the `identities` table; until a connected-accounts page and invites exist, that row is
   added by hand.
