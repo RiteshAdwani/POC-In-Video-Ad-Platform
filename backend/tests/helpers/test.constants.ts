@@ -152,5 +152,14 @@ export const TEST_INVALID_REQUEST_IDS = [
 ];
 export const TEST_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Secrets sent through the access-log tests - none may appear in a log line.
+export const TEST_LOGGED_OAUTH_CODE = 'oauth-code-that-must-not-be-logged';
+export const TEST_LOGGED_STATE = 'state-that-may-be-logged';
+export const TEST_LOGGED_COOKIE_VALUE = 'cookie-value-that-must-not-be-logged';
+export const TEST_LOGGED_BEARER_TOKEN = 'Bearer access-token-that-must-not-be-logged';
+export const TEST_LOG_CENSOR = '[REDACTED]';
+export const TEST_ACCESS_LOG_PATH = '/oauth/callback';
+export const TEST_LOG_LEVEL = 'info';
+
 // How long the fake host takes to answer in the "slow host" tests.
 export const TEST_SLOW_HOST_LATENCY_MS = 400;
