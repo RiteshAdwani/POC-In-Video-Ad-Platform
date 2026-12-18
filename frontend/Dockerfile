@@ -14,16 +14,12 @@ RUN npm ci --workspace=frontend --ignore-scripts
 
 COPY frontend ./frontend
 
-# The backend origin the built JS bundle will call directly (see api.constants.ts) - Vite bakes
-# VITE_* vars into the bundle at build time, so this has to be a build arg, not a runtime env var
-# Passed by docker-compose.yml locally and by the platform's build settings in production.
-ARG VITE_BACKEND_ORIGIN
-ENV VITE_BACKEND_ORIGIN=$VITE_BACKEND_ORIGIN
+# No backend origin is baked in: the bundle calls /api on its own origin, and nginx forwards it.
 RUN npm run build --workspace=frontend
 
 # ---------- Stage 2: runtime ----------
 # A production build is just static files, so nginx serves them - no Node or npm in this image.
-# The backend call itself goes browser-to-backend directly (VITE_BACKEND_ORIGIN above).
+# nginx also forwards /api to the backend at BACKEND_URL, a runtime env var (see nginx.conf.template).
 # The unprivileged variant runs as a non-root user, same posture as backend/Dockerfile.
 FROM nginxinc/nginx-unprivileged:1.31-alpine-slim AS runtime
 
@@ -31,7 +27,9 @@ USER root
 RUN apk upgrade --no-cache
 USER nginx
 
-COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+# Makes the image's entrypoint export NGINX_LOCAL_RESOLVERS (this container's DNS servers).
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+COPY frontend/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=builder /repo/frontend/dist /usr/share/nginx/html
 
 EXPOSE 3000

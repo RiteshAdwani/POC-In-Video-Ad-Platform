@@ -476,9 +476,8 @@ destination) and nested under a shared `<Layout>` (sidebar shell).
 
 ### Data fetching convention (every hook follows this)
 
-- One shared `axiosInstance` (`baseURL` is `API_BASE_URL` + `/v1`, where `API_BASE_URL` is the
-  backend's origin — set at build time via `VITE_BACKEND_ORIGIN`, empty in dev so calls stay
-  relative and go through Vite's proxy — plus `/api`; see [Deployment shape](#deployment-shape)),
+- One shared `axiosInstance` (`baseURL` is `/api/v1`, relative, so every call goes to the app's
+  own origin and Vite's dev proxy or nginx forwards it; see [Deployment shape](#deployment-shape)),
   request interceptor attaches the bearer token.
 - Query keys: a flat `QueryKeys` object of base segments; each hook composes the full array key
   inline (`[QueryKeys.VIDEOS]`, `[QueryKeys.PLAYBACK_CONFIG, videoId]`).
@@ -608,47 +607,49 @@ skip-or-duration chips in place of a single plain-text line.
 
 ## Deployment shape
 
-**Local:** `docker-compose.yml` — Postgres + backend (Node, compiled JS) + frontend (nginx
-serving the built SPA as static files). The
-browser calls the backend directly at `http://localhost:<port>` (the backend's port is published
-to the host).
+**The browser only ever talks to the frontend's origin.** The frontend container's nginx serves
+the built SPA and forwards every `/api/...` request to the backend
+(`frontend/nginx.conf.template`). The refresh cookie is `SameSite=Lax`, so the browser only sends
+it to the site that set it; with every call on one origin, it always does. Two `*.onrender.com`
+services would be different sites (`onrender.com` is a public suffix), so calling the backend's
+own URL from the browser would lose the cookie.
 
-**Production (e.g. Render):** the two containers become two separate services with no shared
-private network — same as local, the browser calls the backend's real public HTTPS URL directly.
-Both still use their existing Dockerfiles unchanged; the only difference is `VITE_BACKEND_ORIGIN`
-(a _build-time_ arg, baked into the JS bundle — see `frontend/Dockerfile`) is set to the backend
-service's real public origin instead of `http://localhost:<port>`.
+nginx reads the backend's address from `BACKEND_URL` when the container starts, looks its IP up
+again every 30 s, streams uploads through (up to 110 MB, above the 100 MB video limit), and waits
+up to 5 minutes for a response, which covers a slow upload or a sleeping backend waking up.
 
-The backend's `cors` middleware (`CORS_ORIGIN`) handles the resulting cross-origin calls in both
-environments.
+**Local:** `docker-compose.yml` — Postgres + backend (Node, compiled JS) + frontend (nginx), with
+`BACKEND_URL=http://backend:<port>` over Compose's network and `TRUST_PROXY=1` for nginx. The
+backend's port is still published to the host, for the Vite dev server's proxy and for tools.
 
-The refresh cookie is `SameSite=Lax`, so the browser only sends it when the frontend and backend
-are the **same site** (same registrable domain). Locally they are (`localhost`). In production
-they must be too — e.g. `app.example.com` and `api.example.com`, or `/api` proxied through the
-frontend host. Two `*.onrender.com` services are different sites (`onrender.com` is a public
-suffix), so there the cookie is never sent and sessions end when the access token expires.
-
-Render puts one proxy in front of the backend, so `TRUST_PROXY=1` there (rate limiting counts by
-the real client IP); locally it stays `0`.
+**Production (e.g. Render):** the two containers are two services, built from the same
+Dockerfiles. The frontend service sets `BACKEND_URL` to the backend service's public URL. The
+backend sets `CORS_ORIGIN`, `FRONTEND_URL` and `OAUTH_REDIRECT_BASE_URL` to the frontend's
+origin, since that is the only one the browser sees. `TRUST_PROXY` counts every proxy between
+the visitor and the backend (Render's in front of each service, plus nginx), so rate limiting
+keys on the real client IP. Count the entries in a request's `x-forwarded-for` header in the
+backend's access log: the client's IP is the first, and `TRUST_PROXY` is the number of entries.
 
 ```
                       docker-compose.yml (local)
 
-    ┌────────┐  page load   ┌──────────┐
-    │ browser│─────────────▶│ frontend │  (nginx, static files only)
-    │        │              └──────────┘
-    │        │  API calls   ┌──────────┐  ┌─────────┐
-    │        │─────────────▶│ backend  │──│ postgres│
-    └────────┘  (localhost) └──────────┘  └─────────┘
+    ┌────────┐  page load    ┌──────────┐
+    │ browser│──and /api────▶│ frontend │  (nginx: static files, /api forwarded)
+    └────────┘  (localhost)  └────┬─────┘
+                                  │ /api
+                             ┌────▼─────┐  ┌─────────┐
+                             │ backend  │──│ postgres│
+                             └──────────┘  └─────────┘
 
                         Render (production)
 
-    ┌────────┐  page load   ┌──────────────┐
-    │ browser│─────────────▶│ frontend     │  (nginx, static files only)
-    │        │              │ Web Service  │
-    │        │              └──────────────┘
-    │        │  API calls   ┌──────────────┐
-    │        │─────────────▶│ backend      │
-    └────────┘  (backend's  │ Web Service  │
-                 public URL) └──────────────┘
+    ┌────────┐  page load    ┌──────────────┐
+    │ browser│──and /api────▶│ frontend     │  (nginx: static files, /api forwarded)
+    └────────┘  (frontend's  │ Web Service  │
+                 public URL) └──────┬───────┘
+                                    │ /api, to BACKEND_URL
+                             ┌──────▼───────┐
+                             │ backend      │
+                             │ Web Service  │
+                             └──────────────┘
 ```
