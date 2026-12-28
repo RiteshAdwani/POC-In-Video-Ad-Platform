@@ -21,7 +21,7 @@ ends with what to point at if this exact thing gets probed in a walkthrough.
 12. [Rate limiting](#rate-limiting)
 13. [Sessions: token storage, rotation and CSRF](#sessions-token-storage-rotation-and-csrf)
 14. [Sign in with Google](#sign-in-with-google)
-15. [Dependency override for `effect`](#dependency-override-for-effect)
+15. [Dependency overrides for the Prisma CLI](#dependency-overrides-for-the-prisma-cli)
 16. [Known gaps](#known-gaps)
 
 ---
@@ -372,25 +372,30 @@ recognized as registered. A Google `code` used twice is refused by Google, not b
 
 ---
 
-## Dependency override for `effect`
+## Dependency overrides for the Prisma CLI
 
-**The question:** why does the root `package.json` force a version of a package we never install
+**The question:** why does the root `package.json` force versions of packages we never install
 directly?
 
-**The answer:** `@prisma/config`, which the Prisma CLI uses to load `prisma.config.ts`, pins
-`effect` to 3.20.0. That version has a HIGH-severity ReDoS advisory (CVE-2026-121707, fixed in
-3.22.1), and the Prisma CLI ships in the production image because the container runs
-`migrate deploy` on start. CI fails both the dependency audit and the image scan on it, and no
-Prisma release depends on a fixed `effect` yet. An npm override, scoped to `@prisma/config`,
-installs `effect` `^3.22.5` instead. It stays within the same major version, and Prisma's
-`generate` and `migrate deploy` run with it in the test suite.
+**The answer:** the Prisma CLI ships in the production image, because the container runs
+`migrate deploy` on start, and it pins two dependencies at versions with HIGH-severity advisories.
+CI fails both the dependency audit and the image scan on any HIGH finding, so an npm override,
+scoped to the package that pins it, installs a fixed version within the same major:
 
-The real exposure was low, since only our own config file reaches that code, but CI blocks every
-HIGH finding rather than judging reachability case by case.
+| Package  | Pinned by        | Pinned version | Advisory                                      | Override  |
+| -------- | ---------------- | -------------- | --------------------------------------------- | --------- |
+| `effect` | `@prisma/config` | 3.20.0         | ReDoS (CVE-2026-121707, fixed in 3.22.1)      | `^3.22.5` |
+| `mysql2` | `prisma`         | 3.24.4         | SQL injection (GHSA-f763-mv98-7rv9, ≤ 3.24.6) | `^3.27.0` |
 
-**Remove the override** once `npm view @prisma/config dependencies.effect` shows 3.22.1 or later.
-If it's left behind and Prisma moves to `effect` 4.x, the Prisma update PR fails CI rather than
-anything breaking silently.
+The real exposure is low for both: only our own config file reaches the `effect` code, and we
+never connect to MySQL. Prisma's `generate` and `migrate deploy` run with both overrides in the
+test suite. `npm audit fix --force` offers Prisma 8 instead, a breaking major upgrade that
+belongs in its own planned change.
+
+**Remove an override** once Prisma depends on a fixed version itself: `npm view @prisma/config
+dependencies.effect` shows 3.22.1 or later, or `npm view prisma dependencies.mysql2` shows 3.24.7
+or later. If one is left behind and Prisma moves to a new major of that package, the Prisma update
+PR fails CI rather than anything breaking silently.
 
 **Point at:** `overrides` in the root `package.json`.
 
