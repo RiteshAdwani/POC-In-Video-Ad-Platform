@@ -79,6 +79,14 @@ export const TEST_UNKNOWN_OAUTH_PROVIDER = 'yahoo';
 export const TEST_UNKNOWN_REFRESH_TOKEN = 'never-issued-refresh-token';
 // How far in the past a token's expiry is moved, for "expired token" tests.
 export const TEST_EXPIRED_AGO_MS = 1000;
+// Expiry dates for cleanup tests, relative to the run's time: well past the 7-day retention, just
+// inside it, and an hour from now (still current).
+export const TEST_EXPIRED_LONG_AGO_MS = 30 * 24 * 60 * 60 * 1000;
+export const TEST_EXPIRED_RECENTLY_MS = 24 * 60 * 60 * 1000;
+export const TEST_EXPIRES_SOON_MS = 60 * 60 * 1000;
+// A fixed cleanup run time and the retention, written out so a changed retention fails the test.
+export const TEST_CLEANUP_RUN_AT = new Date('2026-06-01T12:00:00.000Z');
+export const TEST_REFRESH_TOKEN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 // How long ago a token is made to look rotated, for reuse tests - well past the 30 s grace window.
 export const TEST_ROTATED_LONG_AGO_MS = 5 * 60 * 1000;
 
