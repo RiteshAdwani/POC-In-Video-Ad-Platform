@@ -18,3 +18,7 @@ export const REFRESH_TOKEN_COOKIE_OPTIONS: CookieOptions = {
 export const REFRESH_TOKEN_BYTES = 32;
 // How long after rotation the old token counts as a second tab, not as reuse.
 export const REFRESH_TOKEN_REUSE_GRACE_MS = 30 * 1000;
+// Expired refresh tokens are kept this long before cleanup deletes them, to investigate an incident.
+export const EXPIRED_REFRESH_TOKEN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+// Hourly, plus once at startup - a sleeping free-tier host may never reach a daily timer.
+export const REFRESH_TOKEN_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;

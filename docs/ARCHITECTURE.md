@@ -179,6 +179,9 @@ The rotation's update is conditional (`WHERE replaced_by_id IS NULL`), so when t
 the same token at once only one wins; the loser's successor is rolled back and it takes the
 second-tab path. The 30-second window is measured from the successor's `createdAt`.
 
+Rows are deleted 7 days after they expire, by the refresh-token cleanup job (see
+[Background processes](#background-processes-started-in-serverts)).
+
 `requireAllowedOrigin` rejects any `/auth` request whose `Origin` header isn't in `CORS_ORIGIN`
 (403). A request with no `Origin` passes — browsers always send one on these POSTs. The OAuth
 routes are page navigations, which usually carry no `Origin`; the `state` check protects those.
@@ -366,12 +369,18 @@ Both get pivoted by the same pure function (`extractDashboardStats` in `dashboar
 
 ### Background processes (started in `server.ts`)
 
-Both are `setInterval` loops with an `isTickInProgress` guard against overlapping ticks:
+All three are `setInterval` loops with a guard that skips a tick while the previous one is still
+running:
 
 - `startVideoPoller()` — 5s tick.
 - `startAggregationScheduler()` — 1h tick.
+- `startRefreshTokenCleanup()` (`lib/refreshTokenCleanup.ts`) — once at startup, then a 1h tick.
+  Deletes refresh tokens that expired more than 7 days ago (`deleteExpiredRefreshTokens()`). An
+  expired token already gets a 401 before any reuse check, so deleting it changes no sign-in
+  outcome; the 7 days keep a login's chain around for investigating a reuse warning. It runs at
+  startup too because a free-tier host that sleeps when idle may never reach a long timer.
 
-Graceful shutdown on `SIGTERM`/`SIGINT`: clears both intervals, lets in-flight requests finish
+Graceful shutdown on `SIGTERM`/`SIGINT`: clears all three intervals, lets in-flight requests finish
 (`server.close()`), disconnects Prisma, exits.
 
 ### External dependency: video hosting (`lib/videoHosting.ts`)

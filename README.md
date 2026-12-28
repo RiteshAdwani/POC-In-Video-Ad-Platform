@@ -48,6 +48,7 @@ Browser ──▶ nginx ──▶ static frontend (React SPA)
             background jobs:
              · video status poller (5s)
              · daily-count aggregation scheduler (1h)
+             · expired refresh-token cleanup (1h)
 ```
 
 The browser only talks to the frontend's origin; nginx forwards `/api` calls to the backend, so

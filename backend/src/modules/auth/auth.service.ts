@@ -1,7 +1,10 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../lib/prisma';
 import { generateRefreshToken, hashRefreshToken } from '../../lib/refreshToken';
-import { REFRESH_TOKEN_TTL_MS } from '../../constants/auth.constants';
+import {
+  EXPIRED_REFRESH_TOKEN_RETENTION_MS,
+  REFRESH_TOKEN_TTL_MS,
+} from '../../constants/auth.constants';
 import type {
   IssuedRefreshToken,
   IssueRefreshTokenInput,
@@ -94,3 +97,15 @@ export const revokeAllRefreshTokensForUser = (userId: string) =>
     where: { userId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
+
+/**
+ * @description Deletes refresh tokens that expired more than the retention period ago and returns
+ * how many it removed. An expired token is already rejected before any reuse check, so deleting
+ * it changes no sign-in outcome.
+ */
+export const deleteExpiredRefreshTokens = async (now: Date = new Date()): Promise<number> => {
+  const { count } = await prisma.refreshToken.deleteMany({
+    where: { expiresAt: { lt: new Date(now.getTime() - EXPIRED_REFRESH_TOKEN_RETENTION_MS) } },
+  });
+  return count;
+};
