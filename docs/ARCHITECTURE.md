@@ -614,7 +614,10 @@ it to the site that set it; with every call on one origin, it always does. Two `
 services would be different sites (`onrender.com` is a public suffix), so calling the backend's
 own URL from the browser would lose the cookie.
 
-nginx reads the backend's address from `BACKEND_URL` when the container starts, looks its IP up
+nginx reads the backend's address from `BACKEND_URL` when the container starts; without a valid
+`http(s)://` value the container stops before nginx runs (`frontend/docker/05-require-backend-url.sh`),
+so a platform keeps the previous deploy. It's a runtime setting read by nginx, not a `VITE_` build
+variable — the bundle itself never knows the backend's address. nginx looks the backend's IP up
 again every 30 s, streams uploads through (up to 110 MB, above the 100 MB video limit), and waits
 up to 5 minutes for a response, which covers a slow upload or a sleeping backend waking up.
 
@@ -625,10 +628,15 @@ backend's port is still published to the host, for the Vite dev server's proxy a
 **Production (e.g. Render):** the two containers are two services, built from the same
 Dockerfiles. The frontend service sets `BACKEND_URL` to the backend service's public URL. The
 backend sets `CORS_ORIGIN`, `FRONTEND_URL` and `OAUTH_REDIRECT_BASE_URL` to the frontend's
-origin, since that is the only one the browser sees. `TRUST_PROXY` counts every proxy between
-the visitor and the backend (Render's in front of each service, plus nginx), so rate limiting
-keys on the real client IP. Count the entries in a request's `x-forwarded-for` header in the
-backend's access log: the client's IP is the first, and `TRUST_PROXY` is the number of entries.
+origin, since that is the only one the browser sees.
+
+`TRUST_PROXY` is how many hops Express skips, from the right of `x-forwarded-for`, to reach the
+visitor, so rate limiting keys on the real client IP. On Render it is **7**: Cloudflare, Render's
+internal network and Render's in-container proxy in front of the frontend, then nginx's outgoing
+address, then Cloudflare and Render's internal network in front of the backend. A visitor's own
+`x-forwarded-for` lands to the left of all of these, so it can't change the result. If Render's
+routing changes, recount from a `request completed` line in the backend's access log: the
+visitor's IP must be the 7th entry from the right.
 
 ```
                       docker-compose.yml (local)

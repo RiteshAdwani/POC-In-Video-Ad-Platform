@@ -30,6 +30,8 @@ USER nginx
 # Makes the image's entrypoint export NGINX_LOCAL_RESOLVERS (this container's DNS servers).
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 COPY frontend/nginx.conf.template /etc/nginx/templates/default.conf.template
+# Stops the container at startup when BACKEND_URL is missing (the image runs every script here).
+COPY frontend/docker/05-require-backend-url.sh /docker-entrypoint.d/
 COPY --from=builder /repo/frontend/dist /usr/share/nginx/html
 
 EXPOSE 3000
